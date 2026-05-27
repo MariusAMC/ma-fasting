@@ -99,11 +99,36 @@ function formatDate(value) {
   }).format(new Date(value))
 }
 
+function formatClockTime(value) {
+  return new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(value))
+}
+
 function formatChartDate(value) {
   return new Intl.DateTimeFormat(undefined, {
     month: 'short',
     day: 'numeric',
   }).format(new Date(value))
+}
+
+function isSameDay(firstMs, secondMs) {
+  const first = new Date(firstMs)
+  const second = new Date(secondMs)
+
+  return (
+    first.getFullYear() === second.getFullYear() &&
+    first.getMonth() === second.getMonth() &&
+    first.getDate() === second.getDate()
+  )
+}
+
+function isNextDay(targetMs, currentMs) {
+  const tomorrow = new Date(currentMs)
+  tomorrow.setDate(tomorrow.getDate() + 1)
+
+  return isSameDay(targetMs, tomorrow.getTime())
 }
 
 function createId() {
@@ -159,8 +184,9 @@ function getSessionDurationMs(session) {
     : 0
 }
 
-function buildSession({ id, startMs, endMs, goal }) {
+function buildSession({ id, startMs, endMs, goal, note = '' }) {
   const durationMs = Math.max(0, endMs - startMs)
+  const cleanNote = String(note).trim()
 
   return {
     id,
@@ -170,6 +196,7 @@ function buildSession({ id, startMs, endMs, goal }) {
     goalLabel: goal.label,
     goalHours: goal.hours,
     durationHours: Number((durationMs / HOUR).toFixed(2)),
+    note: cleanNote,
   }
 }
 
@@ -192,6 +219,7 @@ function normalizeSession(session, index) {
     startMs,
     endMs,
     goal,
+    note: session.note,
   })
 }
 
@@ -403,6 +431,8 @@ function App() {
   const [appData, setAppData] = useState(() => loadAppData())
   const appDataRef = useRef(appData)
   const [weightInput, setWeightInput] = useState('')
+  const [timerMode, setTimerMode] = useState('elapsed')
+  const [showAllWeights, setShowAllWeights] = useState(false)
   const [now, setNow] = useState(null)
   const [overviewModal, setOverviewModal] = useState(null)
   const [activeStartModal, setActiveStartModal] = useState(null)
@@ -445,7 +475,27 @@ function App() {
   const progress = activeStart ? Math.min(elapsedMs / goalMs, 1) : 0
   const progressPercent = Math.round(progress * 100)
   const remainingMs = Math.max(0, goalMs - elapsedMs)
+  const isGoalReached = Boolean(activeStart) && remainingMs === 0
+  const timerLabel = activeStart
+    ? timerMode === 'remaining'
+      ? 'Time left'
+      : 'Current fast'
+    : 'Next fast'
+  const timerDisplayMs =
+    activeStart && timerMode === 'remaining' ? remainingMs : elapsedMs
+  const targetMs = activeStart ? activeStart + goalMs : null
+  const targetClock = targetMs ? formatClockTime(targetMs) : ''
+  const targetIsTomorrow =
+    activeStart && targetMs ? isNextDay(targetMs, currentTime) : false
+  const timerDetail = activeStart
+    ? isGoalReached
+      ? `Goal reached · target was ${targetClock}`
+      : targetIsTomorrow
+        ? `Fast ends tomorrow at ${targetClock}`
+        : `Fast ends at ${targetClock}`
+    : `Next fast target: ${selectedGoal.hours}h`
   const latestWeight = weights[0]?.weightKg ?? null
+  const visibleWeights = showAllWeights ? weights : weights.slice(0, 3)
   const overviewSummary = overviewModal
     ? getOverviewSummary(overviewModal)
     : null
@@ -728,6 +778,7 @@ function App() {
     setOverviewModal(null)
     setActiveStartModal(null)
     setWeightModal(null)
+    setShowAllWeights(false)
     setNow(null)
   }
 
@@ -741,6 +792,7 @@ function App() {
     setOverviewModal(null)
     setActiveStartModal(null)
     setWeightModal(null)
+    setShowAllWeights(false)
     setNow(null)
   }
 
@@ -809,6 +861,7 @@ function App() {
       startLocal: toDateTimeInputValue(activeStart),
       endLocal: toDateTimeInputValue(Date.now()),
       goalId: selectedGoal.id,
+      note: '',
     })
   }
 
@@ -822,6 +875,7 @@ function App() {
       startLocal: toDateTimeInputValue(session.startAt),
       endLocal: toDateTimeInputValue(session.endAt),
       goalId: goal.id,
+      note: session.note || '',
     })
   }
 
@@ -849,6 +903,7 @@ function App() {
       startMs: overviewSummary.startMs,
       endMs: overviewSummary.endMs,
       goal: overviewSummary.goal,
+      note: overviewModal.note,
     })
 
     if (overviewModal.mode === 'edit') {
@@ -989,7 +1044,7 @@ function App() {
         <motion.header className="topbar" {...panelMotion} transition={getRevealTransition(0)}>
           <div className="brand-lockup">
             <div className="brand-badge" aria-hidden="true">
-              MA
+              <img src="/icon-192.png" alt="" />
             </div>
             <div>
               <p className="eyebrow">Marius Ardelean</p>
@@ -997,7 +1052,7 @@ function App() {
             </div>
           </div>
           <div className={`status-pill ${activeStart ? 'is-live' : ''}`}>
-            {activeStart ? 'Fasting' : 'Ready'}
+            {isGoalReached ? 'Goal reached' : activeStart ? 'Fasting' : 'Ready'}
           </div>
         </motion.header>
 
@@ -1116,6 +1171,11 @@ function App() {
             aria-valuenow={progressPercent}
             style={{ '--progress': `${progress * 360}deg` }}
           >
+            <span
+              className="progress-bead"
+              style={{ '--bead-opacity': progress > 0 ? 1 : 0 }}
+              aria-hidden="true"
+            />
             <div className="progress-ring-content">
               <span>{progressPercent}%</span>
               <small>{selectedGoal.label}</small>
@@ -1123,16 +1183,47 @@ function App() {
           </div>
 
           <div className="timer-copy">
-            <p className="section-kicker">
-              {activeStart ? 'Current fast' : 'Next fast'}
-            </p>
-            <div className="timer-readout">{formatTimer(elapsedMs)}</div>
+            <p className="section-kicker">{timerLabel}</p>
+            <motion.button
+              className="timer-button"
+              type="button"
+              aria-label={`Switch timer to ${
+                timerMode === 'elapsed' ? 'time left' : 'elapsed time'
+              }`}
+              disabled={!activeStart}
+              onClick={() =>
+                setTimerMode((current) =>
+                  current === 'elapsed' ? 'remaining' : 'elapsed',
+                )
+              }
+              whileTap={{ scale: activeStart ? 0.985 : 1 }}
+            >
+              <span className="timer-readout">{formatTimer(timerDisplayMs)}</span>
+            </motion.button>
+            {activeStart && (
+              <div
+                className="timer-switch"
+                role="group"
+                aria-label="Timer display mode"
+              >
+                <button
+                  className={timerMode === 'elapsed' ? 'is-selected' : ''}
+                  type="button"
+                  onClick={() => setTimerMode('elapsed')}
+                >
+                  Elapsed
+                </button>
+                <button
+                  className={timerMode === 'remaining' ? 'is-selected' : ''}
+                  type="button"
+                  onClick={() => setTimerMode('remaining')}
+                >
+                  Left
+                </button>
+              </div>
+            )}
             <div className="timer-meta-row">
-              <p className="muted">
-                {activeStart && remainingMs === 0
-                  ? 'Goal reached'
-                  : `${formatTimer(remainingMs)} to ${selectedGoal.label}`}
-              </p>
+              <p className="muted timer-detail">{timerDetail}</p>
               {activeStart && (
                 <motion.button
                   className="text-action"
@@ -1146,20 +1237,27 @@ function App() {
               )}
             </div>
 
-            <div className="action-row">
+            <div className={`action-row ${activeStart ? 'is-fasting' : ''}`}>
+              {activeStart ? (
+                <div className="active-fast-pill" role="status">
+                  Fasting active
+                </div>
+              ) : (
+                <motion.button
+                  className="primary-action"
+                  type="button"
+                  onClick={startFasting}
+                  whileHover={{ scale: 1.02 }}
+                  whileTap={{ scale: 0.98 }}
+                >
+                  <Play size={18} aria-hidden="true" />
+                  Start fasting
+                </motion.button>
+              )}
               <motion.button
-                className="primary-action"
-                type="button"
-                onClick={startFasting}
-                disabled={Boolean(activeStart)}
-                whileHover={{ scale: activeStart ? 1 : 1.02 }}
-                whileTap={{ scale: activeStart ? 1 : 0.98 }}
-              >
-                <Play size={18} aria-hidden="true" />
-                Start fasting
-              </motion.button>
-              <motion.button
-                className="secondary-action"
+                className={`secondary-action stop-action ${
+                  activeStart ? 'is-active' : ''
+                }`}
                 type="button"
                 onClick={stopFasting}
                 disabled={!activeStart}
@@ -1167,7 +1265,7 @@ function App() {
                 whileTap={{ scale: activeStart ? 0.98 : 1 }}
               >
                 <Square size={17} aria-hidden="true" />
-                Stop
+                {activeStart ? 'Stop fasting' : 'Stop'}
               </motion.button>
             </div>
           </div>
@@ -1251,7 +1349,7 @@ function App() {
               </div>
             </form>
             <div className="history-list compact-list">
-              {weights.map((entry) => (
+              {visibleWeights.map((entry) => (
                 <div className="history-row weight-row" key={entry.id}>
                   <div>
                     <span>{formatDate(entry.createdAt)}</span>
@@ -1285,6 +1383,17 @@ function App() {
               {weights.length === 0 && (
                 <p className="empty-state">No weight entries yet</p>
               )}
+              {weights.length > 3 && (
+                <motion.button
+                  className="list-toggle"
+                  type="button"
+                  onClick={() => setShowAllWeights((current) => !current)}
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.96 }}
+                >
+                  {showAllWeights ? 'Show less' : 'Show all'}
+                </motion.button>
+              )}
             </div>
           </motion.div>
 
@@ -1303,6 +1412,9 @@ function App() {
                   <div>
                     <span>{formatDate(session.endAt)}</span>
                     <small>Goal {session.goalLabel}</small>
+                    {session.note && (
+                      <em className="session-note">{session.note}</em>
+                    )}
                   </div>
                   <div className="session-actions">
                     <strong>{formatDuration(getSessionDurationMs(session))}</strong>
@@ -1334,16 +1446,16 @@ function App() {
           >
             <ResponsiveContainer width="100%" height={220}>
               <LineChart data={weightChartData}>
-                <CartesianGrid stroke="rgba(255,255,255,0.045)" vertical={false} />
+                <CartesianGrid stroke="rgba(255,255,255,0.024)" vertical={false} />
                 <XAxis
                   axisLine={false}
                   dataKey="name"
-                  stroke="rgba(236,242,255,0.5)"
+                  stroke="rgba(236,242,255,0.42)"
                   tickLine={false}
                 />
                 <YAxis
                   axisLine={false}
-                  stroke="rgba(236,242,255,0.5)"
+                  stroke="rgba(236,242,255,0.42)"
                   tickLine={false}
                   width={34}
                 />
@@ -1355,10 +1467,11 @@ function App() {
                 <Line
                   type="monotone"
                   dataKey="weight"
-                  stroke="#6ee7ff"
-                  strokeWidth={2.5}
-                  dot={{ fill: '#8b5cf6', r: 4 }}
-                  activeDot={{ r: 6 }}
+                  stroke="#62f4ff"
+                  strokeLinecap="round"
+                  strokeWidth={2.25}
+                  dot={{ fill: '#020819', stroke: '#9b5cff', strokeWidth: 2, r: 3 }}
+                  activeDot={{ fill: '#62f4ff', stroke: '#f7fbff', strokeWidth: 1, r: 5 }}
                 />
               </LineChart>
             </ResponsiveContainer>
@@ -1371,16 +1484,16 @@ function App() {
           >
             <ResponsiveContainer width="100%" height={220}>
               <BarChart data={fastingChartData}>
-                <CartesianGrid stroke="rgba(255,255,255,0.045)" vertical={false} />
+                <CartesianGrid stroke="rgba(255,255,255,0.024)" vertical={false} />
                 <XAxis
                   axisLine={false}
                   dataKey="name"
-                  stroke="rgba(236,242,255,0.5)"
+                  stroke="rgba(236,242,255,0.42)"
                   tickLine={false}
                 />
                 <YAxis
                   axisLine={false}
-                  stroke="rgba(236,242,255,0.5)"
+                  stroke="rgba(236,242,255,0.42)"
                   tickLine={false}
                   width={34}
                 />
@@ -1392,8 +1505,8 @@ function App() {
                 <Bar dataKey="hours" fill="url(#fastingGradient)" radius={6}>
                   <defs>
                     <linearGradient id="fastingGradient" x1="0" x2="0" y1="0" y2="1">
-                      <stop offset="0%" stopColor="#8b5cf6" />
-                      <stop offset="100%" stopColor="#38bdf8" />
+                      <stop offset="0%" stopColor="#9b5cff" />
+                      <stop offset="100%" stopColor="#62f4ff" />
                     </linearGradient>
                   </defs>
                 </Bar>
@@ -1479,7 +1592,7 @@ function SplashScreen({ reducedMotion }) {
         animate={badgeMotion}
         transition={{ duration: reducedMotion ? 0.01 : 0.72, ease: 'easeOut' }}
       >
-        MA
+        <img src="/icon-512.png" alt="" />
       </motion.div>
       <motion.p
         className="splash-word"
@@ -1595,6 +1708,14 @@ function SessionOverviewModal({
                 </option>
               ))}
             </select>
+          </label>
+          <label>
+            <span>Optional note</span>
+            <textarea
+              placeholder="How did this fast feel?"
+              value={draft.note || ''}
+              onChange={(event) => onFieldChange('note', event.target.value)}
+            />
           </label>
         </div>
 
