@@ -1,0 +1,20 @@
+{
+  "name": "MA Fasting",
+  "short_name": "MA Fasting",
+  "description": "Personal fasting and weight tracker for Marius Ardelean.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#03040b",
+  "theme_color": "#03040b",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
