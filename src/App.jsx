@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { Pencil, Play, Plus, Square, Trash2 } from 'lucide-react'
 import {
@@ -12,10 +12,13 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
+import { isSupabaseConfigured, supabase } from './lib/supabaseClient'
 import './App.css'
 
 const HOUR = 60 * 60 * 1000
 const APP_STORAGE_KEY = 'maFasting:v2'
+const CLOUD_TABLE = 'user_data'
+const DEFAULT_UPDATED_AT = '1970-01-01T00:00:00.000Z'
 
 const GOALS = [
   { id: '16', label: '16h', hours: 16 },
@@ -53,6 +56,15 @@ function readJson(key, fallback) {
 
 function writeJson(key, value) {
   localStorage.setItem(key, JSON.stringify(value))
+}
+
+function getIsoNow() {
+  return new Date().toISOString()
+}
+
+function getTimestampMs(value) {
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : 0
 }
 
 function pad(value) {
@@ -273,6 +285,7 @@ function createDefaultAppData() {
 
   return {
     version: 2,
+    updatedAt: DEFAULT_UPDATED_AT,
     activeProfileId: 'real',
     profiles,
   }
@@ -303,11 +316,7 @@ function migrateLegacyData() {
   return appData
 }
 
-function loadAppData() {
-  const savedData = readJson(APP_STORAGE_KEY, null)
-
-  if (!savedData) return migrateLegacyData()
-
+function normalizeAppData(savedData, fallbackUpdatedAt = DEFAULT_UPDATED_AT) {
   const rawProfiles = getProfilesObject(savedData.profiles)
   const profiles = Object.fromEntries(
     PROFILE_DEFS.map((definition) => [
@@ -321,9 +330,29 @@ function loadAppData() {
 
   return {
     version: 2,
+    updatedAt: savedData.updatedAt || fallbackUpdatedAt,
     activeProfileId,
     profiles,
   }
+}
+
+function isValidCloudData(data) {
+  return Boolean(data && typeof data === 'object' && data.profiles)
+}
+
+function touchAppData(data, updatedAt = getIsoNow()) {
+  return {
+    ...data,
+    updatedAt,
+  }
+}
+
+function loadAppData() {
+  const savedData = readJson(APP_STORAGE_KEY, null)
+
+  if (!savedData) return migrateLegacyData()
+
+  return normalizeAppData(savedData)
 }
 
 function getSessionStatus(durationMs, goalHours) {
@@ -372,11 +401,19 @@ function App() {
   const shouldReduceMotion = useReducedMotion()
   const [showSplash, setShowSplash] = useState(true)
   const [appData, setAppData] = useState(() => loadAppData())
+  const appDataRef = useRef(appData)
   const [weightInput, setWeightInput] = useState('')
   const [now, setNow] = useState(null)
   const [overviewModal, setOverviewModal] = useState(null)
   const [activeStartModal, setActiveStartModal] = useState(null)
   const [weightModal, setWeightModal] = useState(null)
+  const [authUser, setAuthUser] = useState(null)
+  const [authReady, setAuthReady] = useState(!isSupabaseConfigured)
+  const [hasCloudChecked, setHasCloudChecked] = useState(false)
+  const [syncStatus, setSyncStatus] = useState(
+    isSupabaseConfigured ? 'local' : 'unavailable',
+  )
+  const [syncMessage, setSyncMessage] = useState('')
 
   const activeProfile =
     appData.profiles[appData.activeProfileId] || appData.profiles.real
@@ -386,6 +423,20 @@ function App() {
   const selectedGoalId = activeProfile.selectedGoal
   const sessions = activeProfile.sessions
   const weights = activeProfile.weights
+  const userEmail = authUser?.email || ''
+  const userAvatar =
+    authUser?.user_metadata?.avatar_url ||
+    authUser?.user_metadata?.picture ||
+    ''
+  const isLoggedIn = Boolean(authUser)
+  const authUserId = authUser?.id || ''
+  const syncStatusLabel = {
+    unavailable: 'Local only',
+    local: 'Local only',
+    syncing: 'Syncing',
+    synced: 'Synced',
+    error: 'Sync error',
+  }[syncStatus]
 
   const selectedGoal = getGoal(selectedGoalId)
   const currentTime = now ?? activeStart ?? 0
@@ -454,6 +505,157 @@ function App() {
     [sessions],
   )
 
+  const syncToCloud = useCallback(
+    async (dataToSync = appDataRef.current) => {
+      if (!isSupabaseConfigured || !supabase || !authUserId) {
+        setSyncStatus(isSupabaseConfigured ? 'local' : 'unavailable')
+        return false
+      }
+
+      setSyncStatus('syncing')
+      setSyncMessage('')
+
+      try {
+        const { error } = await supabase.from(CLOUD_TABLE).upsert(
+          {
+            user_id: authUserId,
+            data: dataToSync,
+            updated_at: dataToSync.updatedAt || getIsoNow(),
+          },
+          { onConflict: 'user_id' },
+        )
+
+        if (error) throw error
+
+        setSyncStatus('synced')
+        return true
+      } catch (error) {
+        setSyncStatus('error')
+        setSyncMessage(error.message || 'Cloud sync failed.')
+        return false
+      }
+    },
+    [authUserId],
+  )
+
+  useEffect(() => {
+    appDataRef.current = appData
+  }, [appData])
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return undefined
+
+    let isMounted = true
+
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!isMounted) return
+
+      if (error) {
+        setSyncStatus('error')
+        setSyncMessage(error.message)
+      }
+
+      setAuthUser(data.session?.user ?? null)
+      setAuthReady(true)
+    })
+
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        setAuthUser(session?.user ?? null)
+        setHasCloudChecked(false)
+        setSyncStatus(session ? 'syncing' : 'local')
+        setSyncMessage('')
+      },
+    )
+
+    return () => {
+      isMounted = false
+      listener.subscription.unsubscribe()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !authReady || !authUserId) {
+      return undefined
+    }
+
+    let isCancelled = false
+
+    async function reconcileCloudData() {
+      setSyncStatus('syncing')
+      setSyncMessage('')
+
+      try {
+        const { data: row, error } = await supabase
+          .from(CLOUD_TABLE)
+          .select('data, updated_at')
+          .eq('user_id', authUserId)
+          .maybeSingle()
+
+        if (error) throw error
+
+        const localData = appDataRef.current
+        const hasCloudData = isValidCloudData(row?.data)
+
+        if (!hasCloudData) {
+          if (!isCancelled) {
+            setHasCloudChecked(true)
+            await syncToCloud(localData)
+          }
+          return
+        }
+
+        const cloudData = normalizeAppData(row.data, row.updated_at)
+        const cloudTimestamp = Math.max(
+          getTimestampMs(cloudData.updatedAt),
+          getTimestampMs(row.updated_at),
+        )
+        const localTimestamp = getTimestampMs(localData.updatedAt)
+
+        if (cloudTimestamp > localTimestamp) {
+          if (isCancelled) return
+
+          setAppData(cloudData)
+          writeJson(APP_STORAGE_KEY, cloudData)
+          setSyncStatus('synced')
+        } else if (!isCancelled) {
+          await syncToCloud(localData)
+        }
+
+        if (!isCancelled) setHasCloudChecked(true)
+      } catch (error) {
+        if (!isCancelled) {
+          setSyncStatus('error')
+          setSyncMessage(error.message || 'Cloud sync unavailable.')
+          setHasCloudChecked(true)
+        }
+      }
+    }
+
+    reconcileCloudData()
+
+    return () => {
+      isCancelled = true
+    }
+  }, [authReady, authUserId, syncToCloud])
+
+  useEffect(() => {
+    if (
+      !isSupabaseConfigured ||
+      !authUserId ||
+      !hasCloudChecked
+    ) {
+      return undefined
+    }
+
+    const timeoutId = window.setTimeout(() => {
+      setSyncStatus('syncing')
+      syncToCloud(appDataRef.current)
+    }, 1000)
+
+    return () => window.clearTimeout(timeoutId)
+  }, [appData, authUserId, hasCloudChecked, syncToCloud])
+
   useEffect(() => {
     const timeoutId = window.setTimeout(
       () => setShowSplash(false),
@@ -503,7 +705,7 @@ function App() {
       const nextProfile = updater(profile)
 
       return {
-        ...current,
+        ...touchAppData(current),
         profiles: {
           ...current.profiles,
           [profileId]: nextProfile,
@@ -519,7 +721,7 @@ function App() {
   function switchProfile(profileId) {
     setAppData((current) =>
       current.profiles[profileId]
-        ? { ...current, activeProfileId: profileId }
+        ? touchAppData({ ...current, activeProfileId: profileId })
         : current,
     )
     setWeightInput('')
@@ -540,6 +742,50 @@ function App() {
     setActiveStartModal(null)
     setWeightModal(null)
     setNow(null)
+  }
+
+  async function continueWithGoogle() {
+    if (!isSupabaseConfigured || !supabase) {
+      setSyncStatus('unavailable')
+      setSyncMessage('Cloud sync is unavailable because Supabase env vars are missing.')
+      return
+    }
+
+    setSyncStatus('syncing')
+    setSyncMessage('')
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: window.location.origin,
+      },
+    })
+
+    if (error) {
+      setSyncStatus('error')
+      setSyncMessage(error.message)
+    }
+  }
+
+  async function signOut() {
+    if (!isSupabaseConfigured || !supabase) return
+
+    const { error } = await supabase.auth.signOut()
+
+    if (error) {
+      setSyncStatus('error')
+      setSyncMessage(error.message)
+      return
+    }
+
+    setAuthUser(null)
+    setHasCloudChecked(false)
+    setSyncStatus('local')
+    setSyncMessage('')
+  }
+
+  function syncNow() {
+    syncToCloud(appDataRef.current)
   }
 
   function startFasting() {
@@ -782,6 +1028,78 @@ function App() {
               Reset test data
             </button>
           )}
+        </motion.section>
+
+        <motion.section
+          className="glass-panel account-card"
+          {...panelMotion}
+          transition={getRevealTransition(0.09)}
+        >
+          <div className="account-main">
+            {isLoggedIn ? (
+              <>
+                <div className="account-avatar" aria-hidden="true">
+                  {userAvatar ? (
+                    <img src={userAvatar} alt="" />
+                  ) : (
+                    <span>{userEmail.slice(0, 1).toUpperCase()}</span>
+                  )}
+                </div>
+                <div className="account-copy">
+                  <p className="section-kicker">Cloud sync</p>
+                  <strong>{userEmail}</strong>
+                  <span className={`sync-status is-${syncStatus}`}>
+                    {syncStatusLabel}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <div className="account-copy">
+                <p className="section-kicker">Cloud sync</p>
+                <strong>
+                  {isSupabaseConfigured ? 'Sign in with Google' : 'Local only'}
+                </strong>
+                <span>
+                  {isSupabaseConfigured
+                    ? 'Sign in to sync your progress across devices.'
+                    : 'Cloud sync is unavailable until Supabase env vars are set.'}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="account-actions">
+            {isLoggedIn ? (
+              <>
+                <motion.button
+                  className="sync-button"
+                  type="button"
+                  onClick={syncNow}
+                  disabled={syncStatus === 'syncing'}
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.96 }}
+                >
+                  Sync now
+                </motion.button>
+                <button className="account-link" type="button" onClick={signOut}>
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <motion.button
+                className="sync-button"
+                type="button"
+                onClick={continueWithGoogle}
+                disabled={!isSupabaseConfigured || syncStatus === 'syncing'}
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.96 }}
+              >
+                Continue with Google
+              </motion.button>
+            )}
+          </div>
+
+          {syncMessage && <p className="sync-message">{syncMessage}</p>}
         </motion.section>
 
         <motion.section

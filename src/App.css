@@ -273,6 +273,145 @@
     0 0 20px rgba(251, 113, 133, 0.12);
 }
 
+.account-card {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 14px;
+  background:
+    radial-gradient(ellipse at 12% 0%, rgba(110, 231, 255, 0.12), transparent 48%),
+    linear-gradient(158deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.04) 50%),
+    rgba(8, 14, 31, 0.42);
+}
+
+.account-main,
+.account-actions {
+  display: flex;
+  align-items: center;
+}
+
+.account-main {
+  gap: 11px;
+  min-width: 0;
+}
+
+.account-avatar {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid rgba(110, 231, 255, 0.18);
+  border-radius: 50%;
+  color: var(--ink);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.045)),
+    rgba(255, 255, 255, 0.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 0 24px rgba(56, 189, 248, 0.12);
+  font-weight: 760;
+}
+
+.account-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.account-copy {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.account-copy strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 0.98rem;
+  font-weight: 720;
+  line-height: 1.16;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-copy span {
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.28;
+}
+
+.account-actions {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sync-button,
+.account-link {
+  min-height: 38px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-weight: 760;
+}
+
+.sync-button {
+  border: 1px solid rgba(110, 231, 255, 0.26);
+  color: var(--ink);
+  padding: 0 13px;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.22), transparent 38%),
+    linear-gradient(135deg, rgba(110, 231, 255, 0.22), rgba(139, 92, 246, 0.2));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 0 24px rgba(56, 189, 248, 0.12);
+}
+
+.sync-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.56;
+}
+
+.account-link {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(236, 242, 255, 0.78);
+  padding: 0 12px;
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.sync-status {
+  width: fit-content;
+  padding: 3px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.sync-status.is-syncing {
+  color: #bdf8ff;
+  border-color: rgba(110, 231, 255, 0.26);
+}
+
+.sync-status.is-synced {
+  color: #d9fbff;
+  border-color: rgba(110, 231, 255, 0.3);
+  background: rgba(110, 231, 255, 0.08);
+}
+
+.sync-status.is-error {
+  color: #ffd6dd;
+  border-color: rgba(251, 113, 133, 0.28);
+  background: rgba(251, 113, 133, 0.08);
+}
+
+.sync-message {
+  margin: 0;
+  color: #ffd6dd;
+  font-size: 0.8rem;
+  line-height: 1.3;
+}
+
 .brand-lockup {
   gap: 12px;
   min-width: 0;
